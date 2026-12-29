@@ -10,6 +10,7 @@ import {
   Save,
   CheckCircle2,
   FlaskConical,
+  Share2,
 } from "lucide-react";
 import {
   Area,
@@ -25,6 +26,7 @@ import {
 import {
   Button,
   Card,
+  DARK_TOOLTIP_PROPS,
   OriginBadge,
   SectionHeader,
 } from "@/components/ui/primitives";
@@ -308,14 +310,86 @@ export function WorkSimulatorView() {
     downloadFile(csv, `qubitforge-${result.problemType}-seed-${result.params.seed}.csv`, "text/csv");
   };
 
+  const handleCopyShareLink = async () => {
+    const qs = new URLSearchParams({
+      type: problemType,
+      seed: String(seed),
+    });
+    if (problemType === "portfolio") {
+      qs.set("n", String(assetCount));
+      qs.set("b", String(budgetCount));
+      qs.set("lambda", String(riskAversion));
+    } else if (problemType === "route") {
+      qs.set("nodes", String(nodeCount));
+    } else if (problemType === "allocation") {
+      qs.set("items", String(itemCount));
+      qs.set("cap", String(budgetCapacity));
+    } else {
+      qs.set("jobs", String(jobCount));
+      qs.set("machines", String(machineCount));
+    }
+    const url = `${window.location.origin}/simulator?${qs.toString()}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setSaveMessage("Shareable simulation link copied.");
+    } catch {
+      setSaveMessage("Could not access clipboard.");
+    }
+  };
+
+  const loadParamType = searchParams.get("type");
+  useEffect(() => {
+    if (loadId || !loadParamType) return;
+    if (
+      loadParamType === "portfolio" ||
+      loadParamType === "route" ||
+      loadParamType === "allocation" ||
+      loadParamType === "scheduling"
+    ) {
+      const s = Number(searchParams.get("seed")) || 42;
+      setProblemType(loadParamType);
+      setSeed(s);
+      if (loadParamType === "portfolio") {
+        const n = Number(searchParams.get("n")) || 8;
+        const b = Number(searchParams.get("b")) || 4;
+        const lam = Number(searchParams.get("lambda")) || 0.65;
+        setAssetCount(n);
+        setBudgetCount(b);
+        setRiskAversion(lam);
+        setResult(runPortfolioSimulation({ assetCount: n, budgetCount: b, riskAversion: lam, seed: s }));
+      } else if (loadParamType === "route") {
+        const nodes = Number(searchParams.get("nodes")) || 10;
+        setNodeCount(nodes);
+        setResult(runRouteSimulation({ nodeCount: nodes, seed: s }));
+      } else if (loadParamType === "allocation") {
+        const items = Number(searchParams.get("items")) || 10;
+        const cap = Number(searchParams.get("cap")) || 35;
+        setItemCount(items);
+        setBudgetCapacity(cap);
+        setResult(runAllocationSimulation({ itemCount: items, budgetCapacity: cap, seed: s }));
+      } else {
+        const jobs = Number(searchParams.get("jobs")) || 12;
+        const machines = Number(searchParams.get("machines")) || 3;
+        setJobCount(jobs);
+        setMachineCount(machines);
+        setResult(runSchedulingSimulation({ jobCount: jobs, machineCount: machines, seed: s }));
+      }
+      setProgress(100);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadId, loadParamType]);
+
   return (
     <div className="space-y-6">
       <SectionHeader
         title="Work Simulator"
-        description="Interactive, deterministic optimization playground to understand the class of useful-work problems QMS PoUW is built to solve."
+        description="Seeded local optimization playground for exploring problem classes relevant to QMS PoUW."
         badge={<OriginBadge origin="simulation" label="LOCAL SIMULATION" />}
         actions={
           <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" onClick={() => void handleCopyShareLink()}>
+              <Share2 className="h-3.5 w-3.5" /> Share Link
+            </Button>
             <Button variant="secondary" size="sm" onClick={exportJson} disabled={!result}>
               <Download className="h-3.5 w-3.5" /> JSON
             </Button>
@@ -349,10 +423,10 @@ export function WorkSimulatorView() {
               key={tab.id}
               type="button"
               onClick={() => switchTab(tab.id)}
-              className={`text-left rounded-xl p-3.5 border transition-all ${
+              className={`text-left rounded-xl p-3.5 border transition-colors ${
                 active
-                  ? "bg-gradient-to-br from-brand-soft/80 to-white border-brand shadow-card"
-                  : "bg-white border-brand-border hover:border-brand/40"
+                  ? "bg-brand-light border-brand-deep"
+                  : "bg-white border-brand-border hover:border-brand/50"
               }`}
             >
               <div className="text-sm font-semibold text-ink">{tab.label}</div>
@@ -508,7 +582,7 @@ export function WorkSimulatorView() {
             </div>
             <div className="h-2 rounded-full bg-brand-light overflow-hidden border border-brand-border">
               <div
-                className="h-full bg-gradient-to-r from-brand to-brand-deep transition-all duration-200"
+                className="h-full bg-brand-deep transition-all duration-200"
                 style={{ width: `${progress}%` }}
               />
             </div>
@@ -609,7 +683,7 @@ export function WorkSimulatorView() {
                       <CartesianGrid strokeDasharray="3 3" stroke="#F1DCE8" vertical={false} />
                       <XAxis dataKey="step" tick={{ fontSize: 11, fill: "#71717A" }} axisLine={{ stroke: "#F1DCE8" }} />
                       <YAxis tick={{ fontSize: 11, fill: "#71717A" }} axisLine={false} />
-                      <Tooltip contentStyle={{ backgroundColor: "#fff", borderColor: "#F1DCE8", borderRadius: 10, fontSize: 12 }} />
+                      <Tooltip {...DARK_TOOLTIP_PROPS} />
                       <Legend wrapperStyle={{ fontSize: "11px" }} />
                       <Area type="monotone" dataKey="bestEnergy" stroke="#DB2777" fill="#FCE7F3" strokeWidth={2} name="Best Energy" isAnimationActive={false} />
                       <Line type="monotone" dataKey="energy" stroke="#F472B6" strokeWidth={1.6} strokeDasharray="4 3" dot={false} name="Sampled State" isAnimationActive={false} />

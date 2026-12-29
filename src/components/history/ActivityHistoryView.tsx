@@ -9,6 +9,7 @@ import {
   FileBarChart2,
   FlaskConical,
   History,
+  Search,
   Trash2,
 } from "lucide-react";
 import {
@@ -34,6 +35,21 @@ function downloadJson(data: unknown, filename: string) {
 export function ActivityHistoryView() {
   const { store, deleteSimulation, toggleBookmark, deleteReport } = useStore();
   const [tab, setTab] = useState<"simulations" | "bookmarks" | "reports" | "activity">("simulations");
+  const [search, setSearch] = useState("");
+  const q = search.trim().toLowerCase();
+
+  const filteredSimulations = store.simulations.filter(
+    (s) => !q || s.title.toLowerCase().includes(q) || s.problemType.toLowerCase().includes(q)
+  );
+  const filteredBookmarks = store.bookmarks.filter(
+    (b) => !q || String(b.height).includes(q) || b.miner.toLowerCase().includes(q) || b.hash.toLowerCase().includes(q)
+  );
+  const filteredReports = store.reports.filter(
+    (r) => !q || r.title.toLowerCase().includes(q) || r.source.toLowerCase().includes(q)
+  );
+  const filteredActivities = store.activities.filter(
+    (a) => !q || a.label.toLowerCase().includes(q) || a.action.toLowerCase().includes(q)
+  );
 
   return (
     <div className="space-y-6">
@@ -52,38 +68,50 @@ export function ActivityHistoryView() {
         }
       />
 
-      {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-brand-border">
-        {(
-          [
-            { id: "simulations", label: `Simulations (${store.simulations.length})`, icon: FlaskConical },
-            { id: "bookmarks", label: `Bookmarks (${store.bookmarks.length})`, icon: Bookmark },
-            { id: "reports", label: `Reports (${store.reports.length})`, icon: FileBarChart2 },
-            { id: "activity", label: `Activity Log (${store.activities.length})`, icon: History },
-          ] as const
-        ).map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors ${
-                active
-                  ? "border-brand text-brand-deep"
-                  : "border-transparent text-ink-secondary hover:text-ink"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {item.label}
-            </button>
-          );
-        })}
+      {/* Tabs & Search */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-brand-border pb-0">
+        <div className="flex flex-wrap items-center gap-1">
+          {(
+            [
+              { id: "simulations", label: `Simulations (${store.simulations.length})`, icon: FlaskConical },
+              { id: "bookmarks", label: `Bookmarks (${store.bookmarks.length})`, icon: Bookmark },
+              { id: "reports", label: `Reports (${store.reports.length})`, icon: FileBarChart2 },
+              { id: "activity", label: `Activity Log (${store.activities.length})`, icon: History },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors ${
+                  active
+                    ? "border-brand-deep text-brand-deep"
+                    : "border-transparent text-ink-secondary hover:text-ink"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="relative mb-2 md:mb-1.5 w-full md:w-64">
+          <Search className="h-3.5 w-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter saved items…"
+            className="w-full h-8 pl-8 pr-3 rounded-lg border border-brand-border bg-white text-xs focus:border-brand focus:outline-none"
+          />
+        </div>
       </div>
 
       {tab === "simulations" && (
-        store.simulations.length === 0 ? (
+        filteredSimulations.length === 0 ? (
           <EmptyState
             title="No saved simulations yet"
             description="Run a portfolio, route, allocation, or scheduling simulation in the Work Simulator and save it to reopen anytime."
@@ -95,7 +123,7 @@ export function ActivityHistoryView() {
           />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {store.simulations.map((sim) => (
+            {filteredSimulations.map((sim) => (
               <Card key={sim.id} className="flex flex-col justify-between gap-3">
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
@@ -136,7 +164,7 @@ export function ActivityHistoryView() {
       )}
 
       {tab === "bookmarks" && (
-        store.bookmarks.length === 0 ? (
+        filteredBookmarks.length === 0 ? (
           <EmptyState
             title="No bookmarked QMS blocks yet"
             description="Bookmark any block in the PoUW Explorer to quickly revisit its parameters, difficulty, and reward withdrawals."
@@ -161,7 +189,7 @@ export function ActivityHistoryView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-brand-border/60">
-                  {store.bookmarks.map((b) => (
+                  {filteredBookmarks.map((b) => (
                     <tr key={b.id} className="hover:bg-brand-light/40">
                       <td className="px-4 py-3 font-mono font-semibold">
                         <Link href={`/explorer/${b.height}`} className="text-brand-deep hover:underline">
@@ -199,7 +227,7 @@ export function ActivityHistoryView() {
       )}
 
       {tab === "reports" && (
-        store.reports.length === 0 ? (
+        filteredReports.length === 0 ? (
           <EmptyState
             title="No saved research reports yet"
             description="Visit Network Research and click Save Snapshot to archive verified QMS network datasets."
@@ -211,7 +239,7 @@ export function ActivityHistoryView() {
           />
         ) : (
           <div className="space-y-3">
-            {store.reports.map((rep) => (
+            {filteredReports.map((rep) => (
               <Card key={rep.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h3 className="text-sm font-semibold text-ink">{rep.title}</h3>
@@ -234,14 +262,14 @@ export function ActivityHistoryView() {
       )}
 
       {tab === "activity" && (
-        store.activities.length === 0 ? (
+        filteredActivities.length === 0 ? (
           <EmptyState
             title="No recorded activity yet"
             description="Actions such as saving simulations, bookmarking blocks, or writing research notes will appear here."
           />
         ) : (
           <Card className="divide-y divide-brand-border/60 p-0 overflow-hidden">
-            {store.activities.map((ev) => (
+            {filteredActivities.map((ev) => (
               <div key={ev.id} className="px-5 py-3 flex items-center justify-between gap-3 text-xs">
                 <div className="min-w-0">
                   {ev.targetHref ? (

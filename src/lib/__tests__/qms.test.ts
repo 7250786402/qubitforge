@@ -157,4 +157,29 @@ describe("QMS block normalization and analytics", () => {
     expect(summary.avgDifficulty).toBe(7415);
     expect(summary.avgIntervalSec).toBe(10);
   });
+
+  it("handles empty inputs and non-adjacent blocks safely", () => {
+    expect(deriveMinerProfiles([])).toEqual([]);
+    expect(summarizeBlockSample([]).avgDifficulty).toBeNull();
+    const gap = attachBlockIntervals([
+      normalizeExplorerBlock({
+        height: 200,
+        hash: "0x200",
+        parent_hash: "0x199",
+        timestamp: "2026-12-29T19:00:20.000Z",
+        difficulty: "0",
+      }),
+      normalizeExplorerBlock({
+        height: 195,
+        hash: "0x195",
+        parent_hash: "0x194",
+        timestamp: "2026-12-29T18:59:20.000Z",
+        difficulty: "0",
+      }),
+    ]);
+    expect(gap[0].blockIntervalSec).toBeNull();
+    expect(gap[1].blockIntervalSec).toBeNull();
+    const miners = deriveMinerProfiles(gap);
+    expect(miners[0].avgDifficulty).toBeNull();
+  });
 });

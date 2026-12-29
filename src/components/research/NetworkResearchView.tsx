@@ -13,7 +13,10 @@ import {
 import {
   Area,
   AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
+  Legend,
   Line,
   LineChart,
   ReferenceLine,
@@ -25,6 +28,7 @@ import {
 import {
   Button,
   Card,
+  DARK_TOOLTIP_PROPS,
   EmptyState,
   ErrorState,
   OriginBadge,
@@ -34,7 +38,7 @@ import {
 import { useStore } from "@/components/providers/StoreProvider";
 import { QMS_TESTNET } from "@/lib/qms/constants";
 import { csvEscape, formatInteger, formatNumber, formatQms } from "@/lib/qms/format";
-import type { QmsOverviewPayload } from "@/lib/qms/types";
+import type { QmsOverviewPayload, QmsRewardSampleItem } from "@/lib/qms/types";
 
 function downloadFile(content: string, filename: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -49,6 +53,7 @@ function downloadFile(content: string, filename: string, mime: string) {
 export function NetworkResearchView() {
   const { store, createNote, updateNote, deleteNote, saveReport } = useStore();
   const [data, setData] = useState<QmsOverviewPayload | null>(null);
+  const [rewardSamples, setRewardSamples] = useState<QmsRewardSampleItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState<"7d" | "14d" | "30d" | "all">("30d");
@@ -62,13 +67,22 @@ export function NetworkResearchView() {
   const load = useCallback(async (refresh = false) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/qms/overview${refresh ? "?refresh=1" : ""}`, {
-        cache: "no-store",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as QmsOverviewPayload;
-      setData(json);
-      setError(null);
+      const qs = refresh ? "?refresh=1" : "";
+      const [ovRes, rwRes] = await Promise.allSettled([
+        fetch(`/api/qms/overview${qs}`, { cache: "no-store" }),
+        fetch(`/api/qms/rewards${qs}`, { cache: "no-store" }),
+      ]);
+      if (ovRes.status === "fulfilled" && ovRes.value.ok) {
+        const json = (await ovRes.value.json()) as QmsOverviewPayload;
+        setData(json);
+        setError(null);
+      } else {
+        throw new Error("Overview API failed");
+      }
+      if (rwRes.status === "fulfilled" && rwRes.value.ok) {
+        const rwJson = (await rwRes.value.json()) as { samples?: QmsRewardSampleItem[] };
+        setRewardSamples(Array.isArray(rwJson.samples) ? rwJson.samples : []);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load research metrics");
     } finally {
@@ -103,20 +117,15 @@ export function NetworkResearchView() {
   }, [data]);
 
   const economicsSummary = useMemo(() => {
-    if (!data?.recentBlocks) return null;
-    const withRewards = data.recentBlocks.filter((b) => b.rewardBreakdown !== null);
-    const minerTotal = withRewards.reduce((s, b) => s + (b.rewardBreakdown?.minerQms ?? 0), 0);
-    const proofTotal = withRewards.reduce((s, b) => s + (b.rewardBreakdown?.finalizationProofQms ?? 0), 0);
-    const burntTotal = withRewards.reduce((s, b) => s + (b.rewardBreakdown?.burntQms ?? 0), 0);
-    const finalizationTotal = withRewards.reduce((s, b) => s + (b.rewardBreakdown?.finalizationQms ?? 0), 0);
+    if (rewardSamples.length === 0) return null;
     return {
-      sampledRewardBlocks: withRewards.length,
-      minerTotal,
-      proofTotal,
-      burntTotal,
-      finalizationTotal,
+      sampledRewardBlocks: rewardSamples.length,
+      minerTotal: rewardSamples.reduce((s, b) => s + b.minerQms, 0),
+      proofTotal: rewardSamples.reduce((s, b) => s + b.proofQms, 0),
+      burntTotal: rewardSamples.reduce((s, b) => s + b.burntQms, 0),
+      finalizationTotal: rewardSamples.reduce((s, b) => s + b.finalizationQms, 0),
     };
-  }, [data]);
+  }, [rewardSamples]);
 
   const handleSaveSnapshotReport = async () => {
     if (!data) return;
@@ -260,7 +269,7 @@ export function NetworkResearchView() {
                   <CartesianGrid strokeDasharray="3 3" stroke="#F1DCE8" vertical={false} />
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#71717A" }} axisLine={{ stroke: "#F1DCE8" }} />
                   <YAxis tickFormatter={(v) => `${v}s`} tick={{ fontSize: 11, fill: "#71717A" }} axisLine={false} />
-                  <Tooltip contentStyle={{ backgroundColor: "#fff", borderColor: "#F1DCE8", borderRadius: 10, fontSize: 12 }} />
+                  <Tooltip {...DARK_TOOLTIP_PROPS} />
                   <ReferenceLine y={QMS_TESTNET.targetBlockTimeSeconds} stroke="#DB2777" strokeDasharray="4 4" label={{ value: "10s target", position: "insideTopRight", fill: "#DB2777", fontSize: 10 }} />
                   <Line type="monotone" dataKey="intervalSec" stroke="#EC4899" strokeWidth={2} dot={{ r: 2 }} connectNulls name="Interval (s)" />
                 </LineChart>
@@ -304,7 +313,7 @@ export function NetworkResearchView() {
                   <CartesianGrid strokeDasharray="3 3" stroke="#F1DCE8" vertical={false} />
                   <XAxis dataKey="date" tickFormatter={(v: string) => v.slice(5)} tick={{ fontSize: 11, fill: "#71717A" }} axisLine={{ stroke: "#F1DCE8" }} />
                   <YAxis tick={{ fontSize: 11, fill: "#71717A" }} axisLine={false} />
-                  <Tooltip contentStyle={{ backgroundColor: "#fff", borderColor: "#F1DCE8", borderRadius: 10, fontSize: 12 }} />
+                  <Tooltip {...DARK_TOOLTIP_PROPS} />
                   <Area type="monotone" dataKey="transactionsCount" stroke="#DB2777" fill="#FCE7F3" strokeWidth={2} name="Transactions" />
                 </AreaChart>
               </ResponsiveContainer>
@@ -356,31 +365,48 @@ export function NetworkResearchView() {
             <OriginBadge origin="computed" label="Sampled Blocks" />
           </div>
           {economicsSummary && economicsSummary.sampledRewardBlocks > 0 ? (
-            <div className="space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-ink-secondary">Blocks with indexed reward breakdown</span>
-                <span className="font-mono">{economicsSummary.sampledRewardBlocks}</span>
+            <div className="space-y-4 text-xs">
+              <div className="h-44 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={rewardSamples} margin={{ top: 6, right: 6, left: -14, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#EBD4E1" vertical={false} />
+                    <XAxis
+                      dataKey="height"
+                      tickFormatter={(v: number) => `#${String(v).slice(-3)}`}
+                      tick={{ fontSize: 10.5, fill: "#71717A" }}
+                      axisLine={{ stroke: "#EBD4E1" }}
+                      tickLine={false}
+                    />
+                    <YAxis tick={{ fontSize: 10.5, fill: "#71717A" }} axisLine={false} tickLine={false} />
+                    <Tooltip
+                      {...DARK_TOOLTIP_PROPS}
+                      labelFormatter={(v) => `Block #${formatInteger(Number(v))}`}
+                      formatter={(val: number, name: string) => [formatQms(val, 3), name]}
+                    />
+                    <Legend wrapperStyle={{ fontSize: "10.5px" }} />
+                    <Bar dataKey="minerQms" stackId="r" fill="#DB2777" name="Miner" />
+                    <Bar dataKey="proofQms" stackId="r" fill="#F472B6" name="Proof Bonus" />
+                    <Bar dataKey="burntQms" stackId="r" fill="#18181B" radius={[3, 3, 0, 0]} name="Burnt" />
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
-              <div className="flex justify-between">
-                <span className="text-ink-secondary">Total New Block Rewards (Miner)</span>
-                <span className="font-mono font-semibold">{formatQms(economicsSummary.minerTotal, 4)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-ink-secondary">Total Finalization Proof Bonuses</span>
-                <span className="font-mono">{formatQms(economicsSummary.proofTotal, 4)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-ink-secondary">Total Burnt Rewards (no Testnet staking)</span>
-                <span className="font-mono text-brand-deep">{formatQms(economicsSummary.burntTotal, 4)}</span>
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-brand-border/60">
+                <div>
+                  <div className="text-[10.5px] text-ink-muted">Miner Total</div>
+                  <div className="font-mono font-semibold text-ink">{formatQms(economicsSummary.minerTotal, 2)}</div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] text-ink-muted">Proof Total</div>
+                  <div className="font-mono font-semibold text-ink">{formatQms(economicsSummary.proofTotal, 2)}</div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] text-ink-muted">Burnt Total</div>
+                  <div className="font-mono font-semibold text-brand-deep">{formatQms(economicsSummary.burntTotal, 2)}</div>
+                </div>
               </div>
             </div>
           ) : (
             <div className="text-xs text-ink-secondary leading-relaxed space-y-2">
-              <p>
-                Bulk <span className="font-mono">/blocks</span> responses summarize header metrics; inspect any individual block in the{" "}
-                <span className="font-medium text-ink">PoUW Explorer</span> to view its exact per-block{" "}
-                <span className="font-mono">reward_breakdown</span> (miner, proof bonus, and burnt finalization reward).
-              </p>
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div className="rounded-lg bg-brand-light border border-brand-border p-3">
                   <div className="text-[11px] text-ink-secondary">Total Blocks Indexed</div>

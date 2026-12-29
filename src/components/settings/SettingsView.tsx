@@ -35,7 +35,7 @@ interface DiagnosticsResponse {
 export function SettingsView() {
   const { prefs, updatePrefs, resetPrefs, wsStatus, wallet, connectWallet, disconnectWallet, switchToQmsNetwork } =
     usePreferences();
-  const { store, clearAll } = useStore();
+  const { store, storageMode, clearAll } = useStore();
 
   const [diag, setDiag] = useState<DiagnosticsResponse | null>(null);
   const [testing, setTesting] = useState(false);
@@ -297,7 +297,13 @@ export function SettingsView() {
         </Card>
 
         <Card className="space-y-3">
-          <h2 className="text-sm font-semibold text-ink">Persistent Data Summary</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-ink">Persistent Data Summary</h2>
+            <OriginBadge
+              origin={storageMode === "server" ? "live" : "simulation"}
+              label={storageMode === "server" ? "Server JSON Store" : "Browser localStorage"}
+            />
+          </div>
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div className="rounded-lg bg-surface-tint border border-brand-border p-2.5 flex justify-between">
               <span className="text-ink-secondary">Simulations</span>

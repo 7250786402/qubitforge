@@ -4,7 +4,10 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  ArrowLeftRight,
   Bookmark,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   RefreshCw,
   ShieldCheck,
@@ -137,6 +140,23 @@ export function BlockDetailView({ identifier }: { identifier: string }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {block.height > 0 && (
+            <Link href={`/explorer/${block.height - 1}`}>
+              <Button variant="secondary" size="sm" title={`Previous block #${block.height - 1}`}>
+                <ChevronLeft className="h-3.5 w-3.5" /> Prev
+              </Button>
+            </Link>
+          )}
+          <Link href={`/explorer/${block.height + 1}`}>
+            <Button variant="secondary" size="sm" title={`Next block #${block.height + 1}`}>
+              Next <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </Link>
+          <Link href={`/explorer/compare?a=${Math.max(0, block.height - 1)}&b=${block.height}`}>
+            <Button variant="secondary" size="sm">
+              <ArrowLeftRight className="h-3.5 w-3.5" /> Compare
+            </Button>
+          </Link>
           <Button
             variant="secondary"
             size="sm"
@@ -155,11 +175,10 @@ export function BlockDetailView({ identifier }: { identifier: string }) {
           </Button>
           <Button variant="secondary" size="sm" onClick={() => loadDetail(true)}>
             <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
           </Button>
           <a href={getExplorerBlockUrl(block.height)} target="_blank" rel="noopener noreferrer">
             <Button size="sm">
-              QMSscan (.mtx.gz) <ExternalLink className="h-3.5 w-3.5" />
+              QMSscan <ExternalLink className="h-3.5 w-3.5" />
             </Button>
           </a>
         </div>

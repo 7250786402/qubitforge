@@ -18,9 +18,10 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "QubitForge — QMS Useful Work Intelligence Platform",
+  metadataBase: new URL("https://qubitforge.vercel.app"),
+  title: "QubitForge — QMS PoUW & Finality Terminal",
   description:
-    "Explore, compute, and understand QMS Network Proof-of-Useful-Work (PoUW), solver analytics, and hybrid post-quantum finality.",
+    "Developer and research terminal for QMS Network Casimir PoUW blocks, EIP-4895 rewards, hybrid post-quantum finality, and client-side QUBO analysis.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

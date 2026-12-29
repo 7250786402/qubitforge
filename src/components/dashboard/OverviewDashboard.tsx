@@ -7,15 +7,13 @@ import {
   ArrowRight,
   Blocks,
   Clock,
-  Compass,
   Cpu,
   ExternalLink,
-  FlaskConical,
   Gauge,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Zap,
+  ArrowDownToLine,
 } from "lucide-react";
 import {
   Area,
@@ -31,10 +29,10 @@ import {
 import {
   Button,
   Card,
+  DARK_TOOLTIP_PROPS,
   EmptyState,
   ErrorState,
   MetricCard,
-  OriginBadge,
   Skeleton,
 } from "@/components/ui/primitives";
 import { usePreferences } from "@/components/providers/PreferencesProvider";
@@ -43,11 +41,12 @@ import {
   formatCompact,
   formatInteger,
   formatNumber,
+  formatQms,
   formatRelativeTime,
   formatTimestamp,
   shortenAddress,
 } from "@/lib/qms/format";
-import type { QmsOverviewPayload } from "@/lib/qms/types";
+import type { QmsOverviewPayload, QmsWithdrawalItem } from "@/lib/qms/types";
 
 type DailyRange = "7d" | "14d" | "30d" | "all";
 type BlockWindow = 20 | 50;
@@ -55,11 +54,13 @@ type BlockWindow = 20 | 50;
 export function OverviewDashboard() {
   const { prefs, wsStatus } = usePreferences();
   const [data, setData] = useState<QmsOverviewPayload | null>(null);
+  const [withdrawals, setWithdrawals] = useState<QmsWithdrawalItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dailyRange, setDailyRange] = useState<DailyRange>("14d");
   const [blockWindow, setBlockWindow] = useState<BlockWindow>(20);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const load = useCallback(
     async (isManual = false) => {
@@ -68,11 +69,24 @@ export function OverviewDashboard() {
         const params = new URLSearchParams();
         if (isManual) params.set("refresh", "1");
         if (prefs.customRpcUrl) params.set("rpc", prefs.customRpcUrl);
-        const res = await fetch(`/api/qms/overview?${params.toString()}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(`API returned HTTP ${res.status}`);
-        const json = (await res.json()) as QmsOverviewPayload;
-        setData(json);
-        setError(null);
+
+        const [ovRes, wdRes] = await Promise.allSettled([
+          fetch(`/api/qms/overview?${params.toString()}`, { cache: "no-store" }),
+          fetch(`/api/qms/withdrawals${isManual ? "?refresh=1" : ""}`, { cache: "no-store" }),
+        ]);
+
+        if (ovRes.status === "fulfilled" && ovRes.value.ok) {
+          const json = (await ovRes.value.json()) as QmsOverviewPayload;
+          setData(json);
+          setError(null);
+        } else {
+          throw new Error("Overview API failed");
+        }
+
+        if (wdRes.status === "fulfilled" && wdRes.value.ok) {
+          const wdJson = (await wdRes.value.json()) as { withdrawals?: QmsWithdrawalItem[] };
+          setWithdrawals(Array.isArray(wdJson.withdrawals) ? wdJson.withdrawals : []);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load QMS overview");
       } finally {
@@ -84,14 +98,27 @@ export function OverviewDashboard() {
   );
 
   useEffect(() => {
-    load(false);
+    void load(false);
   }, [load]);
 
   useEffect(() => {
     if (prefs.refreshIntervalSec <= 0) return;
-    const id = setInterval(() => load(false), prefs.refreshIntervalSec * 1000);
+    const id = setInterval(() => void load(false), prefs.refreshIntervalSec * 1000);
     return () => clearInterval(id);
   }, [prefs.refreshIntervalSec, load]);
+
+  // 1-second ticker for live head block age
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const headAgeSec = useMemo(() => {
+    const ts = data?.status.latestBlock?.timestamp;
+    if (!ts) return null;
+    const diff = Math.floor((nowMs - ts * 1000) / 1000);
+    return diff >= 0 ? diff : 0;
+  }, [data?.status.latestBlock?.timestamp, nowMs]);
 
   const filteredDaily = useMemo(() => {
     if (!data?.dailyTransactions) return [];
@@ -113,8 +140,6 @@ export function OverviewDashboard() {
         label: `#${b.height}`,
         difficulty: b.difficulty,
         txCount: b.txCount,
-        gasPct: Number(b.gasUsedPct.toFixed(1)),
-        interval: b.blockIntervalSec,
       }));
   }, [data, blockWindow]);
 
@@ -135,208 +160,99 @@ export function OverviewDashboard() {
 
   const chainStripBlocks = useMemo(() => {
     if (!data?.recentBlocks) return [];
-    return [...data.recentBlocks].slice(0, 10).reverse();
-  }, [data]);
-
-  const recentEvents = useMemo(() => {
-    if (!data?.recentBlocks) return [];
-    const items: Array<{ id: string; kind: string; title: string; detail: string; time: string; href: string }> = [];
-    for (const blk of data.recentBlocks.slice(0, 10)) {
-      if (blk.finality === "finalized" && blk.rewardBreakdown) {
-        items.push({
-          id: `fin-${blk.height}`,
-          kind: "Finalized",
-          title: `Block #${formatInteger(blk.height)} finalized`,
-          detail: `Miner reward ${formatNumber(blk.rewardBreakdown.minerQms, 2)} QMS · Proof ${formatNumber(blk.rewardBreakdown.finalizationProofQms, 2)} QMS`,
-          time: formatRelativeTime(blk.timestamp),
-          href: `/explorer/${blk.height}`,
-        });
-      } else {
-        items.push({
-          id: `blk-${blk.height}`,
-          kind: blk.finality === "unfinalized" ? "Unfinalized" : "Mined",
-          title: `Block #${formatInteger(blk.height)} produced`,
-          detail: `${blk.txCount} txs · Miner ${shortenAddress(blk.miner, 4)}${blk.difficultyIndexed ? ` · Diff ${formatInteger(blk.difficulty)}` : ""}`,
-          time: formatRelativeTime(blk.timestamp),
-          href: `/explorer/${blk.height}`,
-        });
-      }
-      if (items.length >= 7) break;
-    }
-    return items;
+    return [...data.recentBlocks].slice(0, 9).reverse();
   }, [data]);
 
   return (
-    <div className="space-y-6">
-      {/* Option C: Editorial Showcase Hero Banner */}
-      <section className="relative overflow-hidden rounded-2xl border border-brand-border bg-gradient-to-br from-[#FFF0F7] via-[#FFF9FC] to-white shadow-card">
-        {/* Subtle lattice grid texture */}
-        <svg
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.35]"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <defs>
-            <pattern id="qf-lattice" width="28" height="28" patternUnits="userSpaceOnUse">
-              <circle cx="1.5" cy="1.5" r="1" fill="#EC4899" />
-            </pattern>
-          </defs>
-          <rect width="100%" height="100%" fill="url(#qf-lattice)" />
-        </svg>
-
-        <div className="relative grid grid-cols-1 lg:grid-cols-12 gap-6 p-6 sm:p-8 items-center">
-          {/* Left Editorial Copy */}
-          <div className="lg:col-span-7 space-y-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-brand-border px-3 py-1 text-[11px] font-semibold text-ink shadow-[0_1px_2px_rgba(24,24,27,0.03)]">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    data?.status.connected
-                      ? "bg-emerald-500 animate-pulse"
-                      : loading
-                        ? "bg-brand animate-pulse"
-                        : "bg-red-500"
-                  }`}
-                />
-                {data?.status.connected ? "Live on QMS Testnet" : loading ? "Connecting…" : "RPC Unavailable"}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-brand-soft border border-brand-border px-2.5 py-1 text-[11px] font-mono font-semibold text-brand-deep">
-                Chain {data?.status.chainId ?? QMS_TESTNET.chainId} · {QMS_TESTNET.releaseVersion}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-white/80 border border-brand-border px-2.5 py-1 text-[11px] font-medium text-ink-secondary">
-                {wsStatus === "connected" ? "WebSocket newHeads" : "HTTP Polling"}
-              </span>
-            </div>
-
-            <div>
-              <h1 className="text-3xl sm:text-[36px] leading-[1.12] font-semibold tracking-[-0.03em] text-ink">
-                Useful Work Intelligence for{" "}
-                <span className="text-brand-deep">QMS Network</span>
-              </h1>
-              <p className="mt-2.5 text-sm sm:text-[15px] text-ink-secondary max-w-xl leading-relaxed">
-                Explore real Casimir PoUW blocks, verify hybrid post-quantum finality live,
-                and run deterministic QUBO simulations — zero fabricated data.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <Link href="/explorer">
-                <Button size="md">
-                  <Compass className="h-4 w-4" />
-                  Explore PoUW Blocks
-                </Button>
-              </Link>
-              <Link href="/simulator">
-                <Button variant="secondary" size="md">
-                  <Sparkles className="h-4 w-4 text-brand-deep" />
-                  Launch Simulator
-                </Button>
-              </Link>
-              <Button variant="ghost" size="md" onClick={() => load(true)} disabled={refreshing}>
-                <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-                {refreshing ? "Refreshing…" : "Refresh"}
-              </Button>
-            </div>
+    <div className="space-y-5">
+      {/* Compact Data-First Protocol Header */}
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-[-0.025em] text-ink">
+              QMS Network Overview
+            </h1>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white border border-brand-border px-2.5 py-0.5 text-[11px] font-mono text-ink">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  data?.status.connected ? "bg-emerald-500 animate-pulse" : loading ? "bg-brand" : "bg-red-500"
+                }`}
+              />
+              Chain {data?.status.chainId ?? QMS_TESTNET.chainId}
+            </span>
+            <span className="inline-flex items-center rounded-full bg-brand-light border border-brand-border px-2.5 py-0.5 text-[11px] font-mono text-brand-deep">
+              {wsStatus === "connected" ? "WS live" : "HTTP poll"}
+            </span>
           </div>
-
-          {/* Right High-Contrast Dark Telemetry Spotlight */}
-          <div className="lg:col-span-5">
-            <div className="rounded-2xl bg-[#18181B] text-white p-5 shadow-[0_14px_34px_rgba(24,24,27,0.18)] border border-zinc-800 space-y-4">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-mono uppercase tracking-[0.12em] text-zinc-400">
-                  Live Finality Pulse
-                </span>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  {data?.status.safeEqualsFinalized ? "safe === finalized" : "Monitoring"}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <div className="text-[11px] text-zinc-400">Head Block</div>
-                  <div className="mt-1 font-mono text-2xl font-semibold tracking-tight tabular-nums text-white">
-                    {data?.status.latestBlock ? `#${formatInteger(data.status.latestBlock.number)}` : "—"}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-zinc-400">
-                    {data?.status.latestBlock
-                      ? `${data.status.latestBlock.txCount} txs · ${formatRelativeTime(data.status.latestBlock.timestamp)}`
-                      : "Waiting for head…"}
-                  </div>
-                </div>
-                <div className="border-l border-zinc-800 pl-4">
-                  <div className="text-[11px] text-pink-300">Finalized (PQ)</div>
-                  <div className="mt-1 font-mono text-2xl font-semibold tracking-tight tabular-nums text-pink-200">
-                    {data?.status.finalizedBlock
-                      ? `#${formatInteger(data.status.finalizedBlock.number)}`
-                      : data?.stats?.finalizedBlockNumber
-                        ? `#${formatInteger(data.stats.finalizedBlockNumber)}`
-                        : "—"}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-zinc-400">
-                    Lag: {data?.status.finalityLagBlocks ?? "—"} blocks
-                  </div>
-                </div>
-              </div>
-
-              {/* Finality indicator strip */}
-              <div className="pt-3 border-t border-zinc-800/90 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
-                <span>
-                  RPC:{" "}
-                  <span className="font-mono text-zinc-200">
-                    {data?.status.rpcLatencyMs !== null && data?.status.rpcLatencyMs !== undefined
-                      ? `${data.status.rpcLatencyMs} ms`
-                      : "—"}
-                  </span>
-                </span>
-                <span>
-                  Explorer:{" "}
-                  <span className="font-mono text-zinc-200">
-                    {data?.status.explorerLatencyMs !== null && data?.status.explorerLatencyMs !== undefined
-                      ? `${data.status.explorerLatencyMs} ms`
-                      : "—"}
-                  </span>
-                </span>
-                <span className="font-mono text-zinc-500">
-                  {data?.status.fetchedAt ? formatTimestamp(data.status.fetchedAt).replace(" UTC", "") : "—"}
-                </span>
-              </div>
-            </div>
-          </div>
+          <p className="mt-1 text-xs text-ink-secondary">
+            Live telemetry from <code className="font-mono text-[11px] text-ink">rpc.testnet.qms.finance</code> and QMSscan v2
+            {data?.status.fetchedAt ? ` · Updated ${formatTimestamp(data.status.fetchedAt)}` : ""}
+          </p>
         </div>
-      </section>
 
-      {error && !data && <ErrorState message={error} onRetry={() => load(true)} />}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="inline-flex items-center gap-3 rounded-lg bg-[#18181B] text-white px-3 py-1.5 text-[11.5px] font-mono border border-zinc-800">
+            <span>
+              <span className="text-zinc-400 mr-1">RPC</span>
+              {data?.status.rpcLatencyMs !== null && data?.status.rpcLatencyMs !== undefined
+                ? `${data.status.rpcLatencyMs}ms`
+                : "n/a"}
+            </span>
+            <span className="h-3 w-px bg-zinc-700" />
+            <span>
+              <span className="text-zinc-400 mr-1">Lag</span>
+              {data?.status.finalityLagBlocks ?? "n/a"}b
+            </span>
+            <span className="h-3 w-px bg-zinc-700" />
+            <span className={data?.status.safeEqualsFinalized ? "text-emerald-400" : "text-zinc-300"}>
+              {data?.status.safeEqualsFinalized ? "safe===final" : "checking"}
+            </span>
+            {headAgeSec !== null && (
+              <>
+                <span className="h-3 w-px bg-zinc-700" />
+                <span className="text-pink-300 tabular-nums">{headAgeSec}s ago</span>
+              </>
+            )}
+          </div>
+
+          <Button size="sm" onClick={() => void load(true)} disabled={refreshing}>
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            {refreshing ? "Syncing" : "Refresh"}
+          </Button>
+        </div>
+      </div>
+
+      {error && !data && <ErrorState message={error} onRetry={() => void load(true)} />}
 
       {data && data.errors.length > 0 && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-800">
-          Partial upstream warning: {data.errors.join(" · ")}
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-800">
+          Upstream notice: {data.errors.join(" · ")}
         </div>
       )}
 
-      {/* Mempool-style Live Block Chain Strip */}
-      {chainStripBlocks.length > 0 && (
-        <section className="qf-card p-4 sm:p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Blocks className="h-4 w-4 text-brand-deep" />
-              <h2 className="text-sm font-semibold text-ink">Live QMS Block Chain Strip</h2>
-              <span className="text-[11px] text-ink-muted hidden sm:inline">
-                Click any block to inspect PoUW parameters &amp; rewards
-              </span>
-            </div>
-            <div className="flex items-center gap-3 text-[11px] text-ink-secondary">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" /> Finalized
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-brand" /> Unfinalized
-              </span>
-            </div>
+      {/* Full-Digit Live QMS Block Chain Strip */}
+      <section className="qf-card p-3.5 sm:p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+            <Blocks className="h-3.5 w-3.5 text-brand-deep" />
+            <span>Recent Chain Head</span>
+            <span className="font-normal text-ink-muted hidden sm:inline">
+              Select a block to inspect Casimir parameters &amp; EIP-4895 payouts
+            </span>
           </div>
+          <div className="flex items-center gap-3 text-[11px] text-ink-secondary">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" /> Finalized
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-brand" /> Unfinalized
+            </span>
+          </div>
+        </div>
 
+        {chainStripBlocks.length > 0 ? (
           <div className="overflow-x-auto pb-1">
-            <div className="flex items-stretch gap-2 min-w-max">
+            <div className="flex items-stretch gap-1.5 min-w-max">
               {chainStripBlocks.map((blk, idx) => {
                 const isFinal = blk.finality === "finalized";
                 const isHead = idx === chainStripBlocks.length - 1;
@@ -345,71 +261,70 @@ export function OverviewDashboard() {
                   <React.Fragment key={blk.height}>
                     <Link
                       href={`/explorer/${blk.height}`}
-                      className={`group relative w-[112px] rounded-xl border p-2.5 flex flex-col justify-between gap-2 overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-card ${
+                      className={`group w-[124px] rounded-lg border px-2.5 py-2 flex flex-col justify-between gap-1.5 transition-colors ${
                         isHead
-                          ? "bg-gradient-to-b from-brand-soft/80 to-white border-brand ring-1 ring-brand/25"
+                          ? "bg-brand-light border-brand-deep"
                           : isFinal
-                            ? "bg-white border-emerald-200/80 hover:border-emerald-400"
-                            : "bg-brand-light/70 border-brand-border hover:border-brand"
+                            ? "bg-white border-emerald-200 hover:border-emerald-400"
+                            : "bg-surface-canvas border-brand-border hover:border-brand"
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-[11px] font-semibold text-ink group-hover:text-brand-deep">
-                          #{String(blk.height).slice(-5)}
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono text-[11px] font-semibold text-ink group-hover:text-brand-deep tabular-nums">
+                          #{formatInteger(blk.height)}
                         </span>
                         <span
-                          className={`h-2 w-2 rounded-full ${
+                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${
                             isFinal ? "bg-emerald-500" : isHead ? "bg-brand animate-pulse" : "bg-brand/70"
                           }`}
                         />
                       </div>
-                      <div className="space-y-0.5">
-                        <div className="text-[11px] font-medium text-ink tabular-nums">
-                          {blk.txCount} txs
-                        </div>
-                        <div className="text-[10px] font-mono text-ink-muted truncate">
-                          {blk.difficultyIndexed ? `D:${formatInteger(blk.difficulty)}` : "Indexing…"}
-                        </div>
+                      <div className="flex items-center justify-between text-[10.5px] text-ink-secondary tabular-nums">
+                        <span>{blk.txCount} txs</span>
+                        <span className="font-mono text-ink-muted">
+                          {blk.difficultyIndexed ? formatInteger(blk.difficulty) : "idx..."}
+                        </span>
                       </div>
-                      {/* Subtle gas utilization bar */}
                       <div className="h-1 w-full rounded-full bg-zinc-100 overflow-hidden">
                         <div
-                          className={`h-full rounded-full ${isFinal ? "bg-emerald-500/80" : "bg-brand"}`}
+                          className={`h-full rounded-full ${isFinal ? "bg-emerald-500" : "bg-brand-deep"}`}
                           style={{ width: `${fillPct}%` }}
                         />
                       </div>
                     </Link>
                     {idx < chainStripBlocks.length - 1 && (
-                      <div className="self-center h-[2px] w-2.5 bg-brand-border shrink-0" aria-hidden="true" />
+                      <div className="self-center h-[1.5px] w-2 bg-brand-border shrink-0" aria-hidden="true" />
                     )}
                   </React.Fragment>
                 );
               })}
             </div>
           </div>
-        </section>
-      )}
+        ) : (
+          <Skeleton className="h-16" />
+        )}
+      </section>
 
       {/* Primary KPI Grid */}
       {loading && !data ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
           {Array.from({ length: 8 }).map((_, i) => (
-            <Skeleton key={i} className="h-36" />
+            <Skeleton key={i} className="h-32" />
           ))}
         </div>
       ) : data ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
           <MetricCard
             label="Latest Block"
             value={data.status.latestBlock ? `#${formatInteger(data.status.latestBlock.number)}` : "Data unavailable"}
             subvalue={
               data.status.latestBlock
-                ? `${data.status.latestBlock.txCount} txs · ${formatRelativeTime(data.status.latestBlock.timestamp)}`
+                ? `${data.status.latestBlock.txCount} txs · ${headAgeSec !== null ? `${headAgeSec}s ago` : formatRelativeTime(data.status.latestBlock.timestamp)}`
                 : "Waiting for RPC head"
             }
             source="QMS JSON-RPC"
             origin={data.status.latestBlock ? "live" : "unavailable"}
-            icon={<Blocks className="h-4 w-4" />}
+            icon={<Blocks className="h-3.5 w-3.5" />}
           />
           <MetricCard
             label="Finalized Block"
@@ -422,12 +337,12 @@ export function OverviewDashboard() {
             }
             subvalue={
               data.status.safeEqualsFinalized
-                ? "Verified: safe === finalized (Hybrid PQ)"
-                : "Hybrid ML-DSA-44 + Ed25519"
+                ? "safe === finalized (ML-DSA-44 + Ed25519)"
+                : "Hybrid PQ finality layer"
             }
             source="QMS JSON-RPC"
             origin={data.status.finalizedBlock || data.stats?.finalizedBlockNumber ? "live" : "unavailable"}
-            icon={<ShieldCheck className="h-4 w-4" />}
+            icon={<ShieldCheck className="h-3.5 w-3.5" />}
           />
           <MetricCard
             label="Avg Block Time"
@@ -438,22 +353,22 @@ export function OverviewDashboard() {
                   ? `${data.sampleMeta.avgIntervalSec.toFixed(2)} s`
                   : "Data unavailable"
             }
-            subvalue={`Target: ${QMS_TESTNET.targetBlockTimeSeconds}.0 s (Casimir adjustment)`}
+            subvalue={`Target ${QMS_TESTNET.targetBlockTimeSeconds}.0 s (Casimir)`}
             source={data.stats?.averageBlockTimeMs ? "QMSscan /stats" : "Sample delta"}
             origin={data.stats?.averageBlockTimeMs ? "live" : "computed"}
-            icon={<Clock className="h-4 w-4" />}
+            icon={<Clock className="h-3.5 w-3.5" />}
           />
           <MetricCard
-            label="Avg PoUW Difficulty"
+            label="Avg Difficulty"
             value={
               data.sampleMeta.avgDifficulty !== null
                 ? formatNumber(data.sampleMeta.avgDifficulty, 0)
                 : "Data unavailable"
             }
-            subvalue={`Expected chunks (last ${data.sampleMeta.blocksSampled} blocks)`}
-            source="Computed sample"
+            subvalue={`Chunks (last ${data.sampleMeta.blocksSampled} blocks)`}
+            source="Sample"
             origin={data.sampleMeta.avgDifficulty !== null ? "computed" : "unavailable"}
-            icon={<Cpu className="h-4 w-4" />}
+            icon={<Cpu className="h-3.5 w-3.5" />}
             sparkline={diffSparkline}
           />
           <MetricCard
@@ -466,19 +381,19 @@ export function OverviewDashboard() {
             }
             source="QMSscan /stats"
             origin={data.stats?.totalTransactions ? "live" : "unavailable"}
-            icon={<Activity className="h-4 w-4" />}
+            icon={<Activity className="h-3.5 w-3.5" />}
             sparkline={dailySparkline}
           />
           <MetricCard
-            label="Active Miners (Sample)"
+            label="Active Miners"
             value={data.miners.length > 0 ? String(data.miners.length) : "Data unavailable"}
-            subvalue={`Distinct producers in last ${data.sampleMeta.blocksSampled} blocks`}
-            source="Computed sample"
+            subvalue={`Unique in last ${data.sampleMeta.blocksSampled} blocks`}
+            source="Sample"
             origin={data.miners.length > 0 ? "computed" : "unavailable"}
-            icon={<Zap className="h-4 w-4" />}
+            icon={<Zap className="h-3.5 w-3.5" />}
           />
           <MetricCard
-            label="Network Utilization"
+            label="Utilization"
             value={
               data.stats?.networkUtilizationPct !== null && data.stats?.networkUtilizationPct !== undefined
                 ? `${data.stats.networkUtilizationPct.toFixed(2)}%`
@@ -487,11 +402,11 @@ export function OverviewDashboard() {
             subvalue={
               data.stats?.totalAddresses
                 ? `${formatCompact(data.stats.totalAddresses)} total addresses`
-                : "Gas utilization across blocks"
+                : "Block gas usage"
             }
             source="QMSscan /stats"
             origin={data.stats?.networkUtilizationPct !== null ? "live" : "unavailable"}
-            icon={<Gauge className="h-4 w-4" />}
+            icon={<Gauge className="h-3.5 w-3.5" />}
           />
           <MetricCard
             label="Gas Price (Avg)"
@@ -504,99 +419,24 @@ export function OverviewDashboard() {
             }
             subvalue={
               data.stats?.gasPrices.slow !== null && data.stats?.gasPrices.fast !== null
-                ? `Slow ${data.stats?.gasPrices.slow} · Fast ${data.stats?.gasPrices.fast} Gwei`
-                : "Paid in native QMS"
+                ? `Slow ${data.stats?.gasPrices.slow} / Fast ${data.stats?.gasPrices.fast} Gwei`
+                : "Native QMS"
             }
             source="QMSscan /stats"
             origin="live"
-            icon={<Activity className="h-4 w-4" />}
+            icon={<Activity className="h-3.5 w-3.5" />}
           />
         </div>
       ) : null}
 
-      {/* Bento Feature Showcase Row */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Link
-          href="/explorer"
-          className="group qf-card p-5 flex flex-col justify-between gap-4 hover:border-brand hover:-translate-y-0.5 transition-all"
-        >
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="h-9 w-9 rounded-xl bg-brand-soft border border-brand-border text-brand-deep flex items-center justify-center">
-                <Compass className="h-4.5 w-4.5" />
-              </div>
-              <OriginBadge origin="live" label="QMS v1" />
-            </div>
-            <h3 className="text-sm font-semibold text-ink group-hover:text-brand-deep transition-colors">
-              PoUW Block &amp; QUBO Explorer
-            </h3>
-            <p className="text-xs text-ink-secondary leading-relaxed">
-              Inspect Casimir difficulty, winning nonces, EIP-4895 reward withdrawals, and v1 vs. v2 data availability.
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-brand-deep">
-            Open Explorer <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-          </span>
-        </Link>
-
-        <Link
-          href="/security"
-          className="group qf-card p-5 flex flex-col justify-between gap-4 hover:border-brand hover:-translate-y-0.5 transition-all"
-        >
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="h-9 w-9 rounded-xl bg-emerald-50 border border-emerald-200/80 text-emerald-700 flex items-center justify-center">
-                <ShieldCheck className="h-4.5 w-4.5" />
-              </div>
-              <OriginBadge origin="confirmed" label="ML-DSA-44 + Ed25519" />
-            </div>
-            <h3 className="text-sm font-semibold text-ink group-hover:text-brand-deep transition-colors">
-              Quantum Security Lab
-            </h3>
-            <p className="text-xs text-ink-secondary leading-relaxed">
-              Interactive 4-layer protocol stack, live finality tag invariant checks, and honest threat-model boundaries.
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-brand-deep">
-            Inspect Architecture <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-          </span>
-        </Link>
-
-        <Link
-          href="/simulator"
-          className="group qf-card p-5 flex flex-col justify-between gap-4 hover:border-brand hover:-translate-y-0.5 transition-all"
-        >
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="h-9 w-9 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-700 flex items-center justify-center">
-                <FlaskConical className="h-4.5 w-4.5" />
-              </div>
-              <OriginBadge origin="simulation" label="LOCAL SIM" />
-            </div>
-            <h3 className="text-sm font-semibold text-ink group-hover:text-brand-deep transition-colors">
-              Deterministic Work Simulator
-            </h3>
-            <p className="text-xs text-ink-secondary leading-relaxed">
-              Run Portfolio QUBO annealing, Route 2-opt, Exact DP allocation, and Job Scheduling with A/B comparison.
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-brand-deep">
-            Launch Playground <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-          </span>
-        </Link>
-      </div>
-
       {/* Charts Row */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <Card className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <Card className="p-4 sm:p-5 flex flex-col gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-ink">Historical Daily Transactions</h2>
+              <h2 className="text-sm font-semibold text-ink">Daily Transactions</h2>
               <p className="text-xs text-ink-secondary mt-0.5">
-                Verified daily transaction counts · Source: QMSscan{" "}
-                <code className="font-mono text-[11px] bg-brand-light border border-brand-border/80 rounded px-1 py-0.5 text-brand-deep">
-                  /stats/charts/transactions
-                </code>
+                QMSscan <code className="font-mono text-[11px] text-ink">/stats/charts/transactions</code>
               </p>
             </div>
             <div className="inline-flex rounded-lg bg-surface-tint border border-brand-border p-0.5">
@@ -605,7 +445,7 @@ export function OverviewDashboard() {
                   key={range}
                   type="button"
                   onClick={() => setDailyRange(range)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                  className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors ${
                     dailyRange === range
                       ? "bg-white text-brand-deep shadow-sm"
                       : "text-ink-secondary hover:text-ink"
@@ -618,13 +458,13 @@ export function OverviewDashboard() {
           </div>
 
           {filteredDaily.length > 0 ? (
-            <div className="h-64 w-full">
+            <div className="h-60 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={filteredDaily} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
                   <defs>
                     <linearGradient id="qfPinkArea" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#EC4899" stopOpacity={0.32} />
-                      <stop offset="95%" stopColor="#FCE7F3" stopOpacity={0.04} />
+                      <stop offset="5%" stopColor="#DB2777" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#FCE7F3" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#EBD4E1" vertical={false} />
@@ -642,42 +482,33 @@ export function OverviewDashboard() {
                     tickLine={false}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#18181B",
-                      borderColor: "#27272A",
-                      borderRadius: "8px",
-                      fontSize: "12px",
-                      color: "#FFFFFF",
-                      boxShadow: "0 8px 24px rgba(24,24,27,0.18)",
-                    }}
-                    itemStyle={{ color: "#FCE7F3" }}
-                    labelStyle={{ color: "#A1A1AA", marginBottom: "2px" }}
+                    {...DARK_TOOLTIP_PROPS}
                     formatter={(value: number) => [formatInteger(value), "Transactions"]}
                   />
                   <Area
                     type="monotone"
                     dataKey="transactionsCount"
                     stroke="#DB2777"
-                    strokeWidth={2.2}
+                    strokeWidth={2}
                     fill="url(#qfPinkArea)"
                   />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className="h-64 flex items-center justify-center text-xs text-ink-secondary">
+            <div className="h-60 flex items-center justify-center text-xs text-ink-secondary">
               {loading ? <Skeleton className="w-full h-full" /> : "Data unavailable"}
             </div>
           )}
         </Card>
 
-        <Card className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+        <Card className="p-4 sm:p-5 flex flex-col gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-ink">PoUW Difficulty (Recent Blocks)</h2>
+              <h2 className="text-sm font-semibold text-ink">PoUW Difficulty (Recent Indexed Blocks)</h2>
               <p className="text-xs text-ink-secondary mt-0.5">
-                Expected solver chunks per block
-                {pendingDiffCount > 0 ? ` · ${pendingDiffCount} unindexed head block${pendingDiffCount > 1 ? "s" : ""} excluded` : ""}
+                Expected solver chunks
+                {pendingDiffCount > 0 ? ` · ${pendingDiffCount} unindexed head excluded` : ""}
               </p>
             </div>
             <div className="inline-flex rounded-lg bg-surface-tint border border-brand-border p-0.5">
@@ -686,7 +517,7 @@ export function OverviewDashboard() {
                   key={w}
                   type="button"
                   onClick={() => setBlockWindow(w)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                  className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors ${
                     blockWindow === w
                       ? "bg-white text-brand-deep shadow-sm"
                       : "text-ink-secondary hover:text-ink"
@@ -699,7 +530,7 @@ export function OverviewDashboard() {
           </div>
 
           {blockChartData.length > 0 ? (
-            <div className="h-64 w-full">
+            <div className="h-60 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={blockChartData} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#EBD4E1" vertical={false} />
@@ -718,52 +549,41 @@ export function OverviewDashboard() {
                   />
                   <Tooltip
                     cursor={{ fill: "rgba(252, 231, 243, 0.45)" }}
-                    contentStyle={{
-                      backgroundColor: "#18181B",
-                      borderColor: "#27272A",
-                      borderRadius: "8px",
-                      fontSize: "12px",
-                      color: "#FFFFFF",
-                      boxShadow: "0 8px 24px rgba(24,24,27,0.18)",
-                    }}
-                    itemStyle={{ color: "#FCE7F3" }}
-                    labelStyle={{ color: "#A1A1AA", marginBottom: "2px" }}
+                    {...DARK_TOOLTIP_PROPS}
                     labelFormatter={(v) => `Block #${formatInteger(Number(v))}`}
                     formatter={(value: number) => [formatInteger(value), "Difficulty (chunks)"]}
                   />
-                  <Bar dataKey="difficulty" fill="#EC4899" radius={[4, 4, 0, 0]} maxBarSize={18} />
+                  <Bar dataKey="difficulty" fill="#DB2777" radius={[3, 3, 0, 0]} maxBarSize={18} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className="h-64 flex items-center justify-center text-xs text-ink-secondary">
+            <div className="h-60 flex items-center justify-center text-xs text-ink-secondary">
               {loading ? <Skeleton className="w-full h-full" /> : "Data unavailable"}
             </div>
           )}
         </Card>
       </div>
 
-      {/* Bottom Split: Recent PoUW Blocks + Latest Events */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+      {/* Bottom Data Split: Recent Blocks + Live EIP-4895 Withdrawals Payouts */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         <Card className="xl:col-span-2 p-0 overflow-hidden">
-          <div className="px-5 py-4 border-b border-brand-border flex items-center justify-between gap-2">
+          <div className="px-4 py-3 border-b border-brand-border flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-ink">Recent PoUW Block Activity</h2>
-              <p className="text-xs text-ink-secondary mt-0.5">
-                QMS v1 randomly generated QUBO consensus blocks · Click any block to inspect
-              </p>
+              <h2 className="text-sm font-semibold text-ink">Recent Consensus Blocks</h2>
+              <p className="text-[11.5px] text-ink-secondary">Casimir PoUW random QUBO instances (v1)</p>
             </div>
             <Link
               href="/explorer"
               className="inline-flex items-center gap-1 text-xs font-medium text-brand-deep hover:underline shrink-0"
             >
-              PoUW Explorer <ArrowRight className="h-3.5 w-3.5" />
+              View all <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
           {data && data.recentBlocks.length > 0 ? (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full text-xs">
                 <thead className="bg-surface-tint text-[11px] uppercase tracking-wider text-ink-muted border-b border-brand-border">
                   <tr>
                     <th className="px-4 py-2.5 text-left font-medium">Block</th>
@@ -771,13 +591,13 @@ export function OverviewDashboard() {
                     <th className="px-4 py-2.5 text-left font-medium">Miner</th>
                     <th className="px-4 py-2.5 text-right font-medium">Difficulty</th>
                     <th className="px-4 py-2.5 text-right font-medium">Txs</th>
-                    <th className="px-4 py-2.5 text-right font-medium">Time</th>
+                    <th className="px-4 py-2.5 text-right font-medium">Age</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-brand-border/60">
-                  {data.recentBlocks.slice(0, 8).map((blk) => (
+                  {data.recentBlocks.slice(0, 9).map((blk) => (
                     <tr key={blk.height} className="hover:bg-brand-light/45 transition-colors">
-                      <td className="px-4 py-3 font-mono text-xs">
+                      <td className="px-4 py-2.5 font-mono">
                         <Link
                           href={`/explorer/${blk.height}`}
                           className="font-semibold text-brand-deep hover:underline"
@@ -785,34 +605,31 @@ export function OverviewDashboard() {
                           #{formatInteger(blk.height)}
                         </Link>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-2.5">
                         <span
                           className={
                             blk.finality === "finalized"
-                              ? "qf-badge-live text-[11px] py-0.5 px-2"
-                              : "qf-badge-sim text-[11px] py-0.5 px-2"
+                              ? "qf-badge-live text-[10.5px] py-0.5 px-2"
+                              : "qf-badge-sim text-[10.5px] py-0.5 px-2"
                           }
                         >
                           {blk.finality}
                         </span>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-ink">
-                        <Link
-                          href={`/solvers?address=${blk.miner}`}
-                          className="hover:text-brand-deep"
-                        >
+                      <td className="px-4 py-2.5 font-mono text-ink">
+                        <Link href={`/solvers?address=${blk.miner}`} className="hover:text-brand-deep">
                           {shortenAddress(blk.miner, 4)}
                         </Link>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-xs tabular-nums">
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums">
                         {blk.difficultyIndexed ? (
                           formatInteger(blk.difficulty)
                         ) : (
                           <span className="text-ink-muted">Pending</span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right text-xs tabular-nums">{blk.txCount}</td>
-                      <td className="px-4 py-3 text-right text-xs text-ink-secondary whitespace-nowrap">
+                      <td className="px-4 py-2.5 text-right tabular-nums">{blk.txCount}</td>
+                      <td className="px-4 py-2.5 text-right text-ink-secondary whitespace-nowrap">
                         {formatRelativeTime(blk.timestamp)}
                       </td>
                     </tr>
@@ -827,25 +644,29 @@ export function OverviewDashboard() {
               ) : (
                 <EmptyState
                   title="No recent blocks available"
-                  description="QMSscan explorer did not return block records. Retry in a moment."
+                  description="QMSscan explorer did not return block records. Retry shortly."
                 />
               )}
             </div>
           )}
         </Card>
 
-        <Card className="flex flex-col gap-3">
-          <div className="flex items-center justify-between">
+        {/* Real Live EIP-4895 Reward Payouts Feed */}
+        <Card className="p-0 overflow-hidden flex flex-col">
+          <div className="px-4 py-3 border-b border-brand-border flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-ink">Latest Network Events</h2>
-              <p className="text-xs text-ink-secondary mt-0.5">Derived from live blocks</p>
+              <h2 className="text-sm font-semibold text-ink flex items-center gap-1.5">
+                <ArrowDownToLine className="h-3.5 w-3.5 text-brand-deep" />
+                Live Reward Payouts
+              </h2>
+              <p className="text-[11.5px] text-ink-secondary">EIP-4895 withdrawals</p>
             </div>
             {data?.status.latestBlock && (
               <a
                 href={getExplorerBlockUrl(data.status.latestBlock.number)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-xs text-ink-secondary hover:text-brand-deep"
+                className="text-ink-muted hover:text-brand-deep"
                 title="Open QMSscan"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -853,26 +674,45 @@ export function OverviewDashboard() {
             )}
           </div>
 
-          <div className="divide-y divide-brand-border/60">
-            {recentEvents.length > 0 ? (
-              recentEvents.map((ev) => (
-                <Link
-                  key={ev.id}
-                  href={ev.href}
-                  className="block py-2.5 first:pt-1 hover:bg-brand-light/50 -mx-2 px-2 rounded-lg transition-colors"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink">{ev.title}</span>
-                    <span className="text-[11px] text-ink-muted shrink-0">{ev.time}</span>
+          <div className="divide-y divide-brand-border/60 flex-1">
+            {withdrawals.length > 0 ? (
+              withdrawals.slice(0, 8).map((w) => (
+                <div key={w.index} className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs hover:bg-brand-light/40 transition-colors">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      {w.blockNumber ? (
+                        <Link
+                          href={`/explorer/${w.blockNumber}`}
+                          className="font-mono font-semibold text-brand-deep hover:underline"
+                        >
+                          #{formatInteger(w.blockNumber)}
+                        </Link>
+                      ) : (
+                        <span className="font-mono text-ink-muted">#{w.index}</span>
+                      )}
+                      <span className="font-mono text-[11px] text-ink-secondary truncate">
+                        → {shortenAddress(w.receiver, 4)}
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] text-ink-muted mt-0.5">
+                      {w.timestamp ? formatRelativeTime(w.timestamp) : `Index ${w.index}`}
+                    </div>
                   </div>
-                  <div className="text-[11.5px] text-ink-secondary mt-0.5 truncate">{ev.detail}</div>
-                </Link>
+                  <span className="font-mono font-semibold text-ink tabular-nums shrink-0">
+                    +{formatQms(w.amountQms, 2)}
+                  </span>
+                </div>
               ))
             ) : loading ? (
-              <Skeleton className="h-48" />
+              <div className="p-4">
+                <Skeleton className="h-48" />
+              </div>
             ) : (
-              <div className="py-8 text-center text-xs text-ink-secondary">No recent events.</div>
+              <div className="py-10 text-center text-xs text-ink-secondary">Data unavailable.</div>
             )}
+          </div>
+          <div className="px-4 py-2 border-t border-brand-border bg-surface-tint text-[10.5px] text-ink-muted">
+            Source: QMSscan <code className="font-mono">/api/v2/withdrawals</code>
           </div>
         </Card>
       </div>

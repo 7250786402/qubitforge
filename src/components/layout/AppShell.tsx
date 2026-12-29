@@ -18,6 +18,8 @@ import {
   Wallet,
   ExternalLink,
   AlertTriangle,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { cn, Button } from "@/components/ui/primitives";
 import { usePreferences } from "@/components/providers/PreferencesProvider";
@@ -43,10 +45,10 @@ const MOBILE_TABS = [
   NAV_ITEMS[6],
 ] as const;
 
-function QubitForgeLogo() {
+function QubitForgeLogo({ collapsed = false }: { collapsed?: boolean }) {
   return (
     <div className="flex items-center gap-2.5">
-      <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-brand to-brand-deep flex items-center justify-center shadow-sm shrink-0">
+      <div className="h-8 w-8 rounded-lg bg-brand-deep flex items-center justify-center shrink-0">
         <svg viewBox="0 0 24 24" className="h-4.5 w-4.5 text-white" fill="none" stroke="currentColor" strokeWidth="2.1">
           <rect x="4" y="4" width="6" height="6" rx="1.5" />
           <rect x="14" y="4" width="6" height="6" rx="1.5" />
@@ -54,12 +56,14 @@ function QubitForgeLogo() {
           <path d="M14 17h6M17 14v6" strokeLinecap="round" />
         </svg>
       </div>
-      <div className="leading-tight min-w-0">
-        <div className="text-[15px] font-semibold tracking-tight text-ink">QubitForge</div>
-        <div className="text-[10px] font-medium text-ink-secondary tracking-wide">
-          Explore. Compute. Understand.
+      {!collapsed && (
+        <div className="leading-tight min-w-0">
+          <div className="text-[14.5px] font-semibold tracking-tight text-ink">QubitForge</div>
+          <div className="text-[10.5px] font-mono text-ink-muted">
+            QMS PoUW Terminal
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -67,8 +71,9 @@ function QubitForgeLogo() {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { wsStatus, wsLatestBlock, wallet, connectWallet, disconnectWallet, switchToQmsNetwork } =
+  const { prefs, updatePrefs, wsStatus, wsLatestBlock, wallet, connectWallet, disconnectWallet, switchToQmsNetwork } =
     usePreferences();
+  const collapsed = prefs.sidebarCollapsed;
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
@@ -127,17 +132,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setSearchValue("");
   };
 
-  const navContent = (onNavigate?: () => void) => (
-    <nav className="flex flex-col gap-4 px-3 py-4" aria-label="Main Navigation">
+  const navContent = (onNavigate?: () => void, isCollapsed = false) => (
+    <nav className={cn("flex flex-col gap-4 py-4", isCollapsed ? "px-2" : "px-3")} aria-label="Main Navigation">
       {[
         { label: "Explore", items: NAV_ITEMS.slice(0, 3) },
         { label: "Lab & Research", items: NAV_ITEMS.slice(3, 6) },
         { label: "Workspace", items: NAV_ITEMS.slice(6, 8) },
       ].map((group) => (
         <div key={group.label} className="space-y-1">
-          <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
-            {group.label}
-          </div>
+          {!isCollapsed && (
+            <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+              {group.label}
+            </div>
+          )}
           {group.items.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.href);
@@ -146,10 +153,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 key={item.href}
                 href={item.href}
                 onClick={onNavigate}
+                title={isCollapsed ? item.label : undefined}
                 className={cn(
-                  "relative group flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors",
+                  "relative group flex items-center rounded-lg py-2 text-[13px] font-medium transition-colors",
+                  isCollapsed ? "justify-center px-2" : "gap-2.5 px-3",
                   active
-                    ? "bg-brand-light text-brand-deep border border-brand-border/75"
+                    ? "bg-brand-light text-brand-deep border border-brand-border/80"
                     : "text-ink-secondary hover:text-ink hover:bg-surface-tint border border-transparent"
                 )}
               >
@@ -165,7 +174,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     active ? "text-brand-deep" : "text-ink-muted group-hover:text-brand-deep"
                   )}
                 />
-                <span className="truncate">{item.label}</span>
+                {!isCollapsed && <span className="truncate">{item.label}</span>}
               </Link>
             );
           })}
@@ -176,63 +185,93 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-surface-canvas text-ink flex">
-      {/* Crisp 2px editorial top brand bar */}
-      <div
-        aria-hidden="true"
-        className="fixed top-0 inset-x-0 h-[2px] z-50 bg-gradient-to-r from-brand-deep via-brand to-fuchsia-300"
-      />
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-brand-border z-30">
-        <div className="h-16 flex items-center px-5 border-b border-brand-border">
+      {/* Desktop Sidebar (collapsible) */}
+      <aside
+        className={cn(
+          "hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-brand-border z-30 transition-[width] duration-150",
+          collapsed ? "lg:w-[68px]" : "lg:w-60"
+        )}
+      >
+        <div
+          className={cn(
+            "h-14 flex items-center border-b border-brand-border",
+            collapsed ? "justify-center px-2" : "justify-between px-4"
+          )}
+        >
           <Link href="/" className="focus:outline-none">
-            <QubitForgeLogo />
+            <QubitForgeLogo collapsed={collapsed} />
           </Link>
+          {!collapsed && (
+            <button
+              type="button"
+              onClick={() => updatePrefs({ sidebarCollapsed: true })}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              className="p-1.5 rounded-md text-ink-muted hover:text-ink hover:bg-surface-tint"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
-        <div className="flex-1 overflow-y-auto">{navContent()}</div>
+        <div className="flex-1 overflow-y-auto">{navContent(undefined, collapsed)}</div>
 
         {/* Network summary footer in sidebar */}
-        <div className="p-4 border-t border-brand-border space-y-2.5">
-          <div className="rounded-xl bg-white border border-brand-border p-3 text-xs space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-ink">{QMS_TESTNET.networkName}</span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full",
-                    wsStatus === "connected" ? "bg-emerald-500" : "bg-amber-500"
-                  )}
-                />
-                {wsStatus === "connected" ? "WS Live" : "HTTP"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-ink-secondary">
-              <span>Chain ID</span>
-              <span className="font-mono text-ink">{QMS_TESTNET.chainId}</span>
-            </div>
-            <div className="flex items-center justify-between text-ink-secondary">
-              <span>Release</span>
-              <span className="font-medium text-brand-deep">{QMS_TESTNET.releaseVersion}</span>
-            </div>
-            {wsLatestBlock !== null && (
-              <div className="flex items-center justify-between text-ink-secondary">
-                <span>WS Head</span>
-                <span className="font-mono text-ink tabular-nums">
-                  #{wsLatestBlock.toLocaleString("en-US")}
-                </span>
+        <div className={cn("border-t border-brand-border space-y-2", collapsed ? "p-2" : "p-3.5")}>
+          {collapsed ? (
+            <button
+              type="button"
+              onClick={() => updatePrefs({ sidebarCollapsed: false })}
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
+              className="w-full p-2 rounded-lg text-ink-muted hover:text-ink hover:bg-surface-tint flex justify-center"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </button>
+          ) : (
+            <>
+              <div className="rounded-lg bg-surface-canvas border border-brand-border p-2.5 text-[11.5px] space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-ink">{QMS_TESTNET.networkName}</span>
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-emerald-700">
+                    <span
+                      className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        wsStatus === "connected" ? "bg-emerald-500" : "bg-amber-500"
+                      )}
+                    />
+                    {wsStatus === "connected" ? "WS" : "HTTP"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-ink-secondary">
+                  <span>Chain ID</span>
+                  <span className="font-mono text-ink">{QMS_TESTNET.chainId}</span>
+                </div>
+                <div className="flex items-center justify-between text-ink-secondary">
+                  <span>Release</span>
+                  <span className="font-mono text-brand-deep">{QMS_TESTNET.releaseVersion}</span>
+                </div>
+                {wsLatestBlock !== null && (
+                  <div className="flex items-center justify-between text-ink-secondary">
+                    <span>WS Head</span>
+                    <span className="font-mono text-ink tabular-nums">
+                      #{wsLatestBlock.toLocaleString("en-US")}
+                    </span>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          <a
-            href={QMS_TESTNET.docsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-ink-secondary hover:text-brand-deep hover:bg-brand-soft/60 transition-colors"
-          >
-            <span>Official QMS Docs</span>
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+              <a
+                href={QMS_TESTNET.docsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between rounded-lg px-2 py-1 text-[11.5px] text-ink-secondary hover:text-brand-deep hover:bg-brand-light/70 transition-colors"
+              >
+                <span>QMS Docs</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </>
+          )}
         </div>
       </aside>
 
@@ -261,9 +300,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Column */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <div
+        className={cn(
+          "flex-1 flex flex-col min-w-0 transition-[padding] duration-150",
+          collapsed ? "lg:pl-[68px]" : "lg:pl-60"
+        )}
+      >
         {/* Top Navigation Bar */}
-        <header className="sticky top-0 z-20 h-16 bg-white/90 backdrop-blur-md border-b border-brand-border px-4 sm:px-6 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-brand-border px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               type="button"

@@ -187,6 +187,29 @@ export interface QmsBlockDetailPayload {
   source: string;
 }
 
+export interface QmsSmartContractSummary {
+  address: string;
+  name: string | null;
+  compilerVersion: string | null;
+  language: string | null;
+  optimizationEnabled: boolean;
+  licenseType: string | null;
+  txCount: number;
+  coinBalanceQms: number;
+  verifiedAt: string | null;
+  isProxy: boolean;
+}
+
+export interface QmsRewardSampleItem {
+  height: number;
+  timestamp: string;
+  miner: string;
+  minerQms: number;
+  proofQms: number;
+  finalizationQms: number;
+  burntQms: number;
+}
+
 export interface QmsSolverDirectoryPayload {
   miners: QmsMinerSampleProfile[];
   blocks: QmsBlockRecord[];

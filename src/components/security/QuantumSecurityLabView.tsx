@@ -220,10 +220,10 @@ export function QuantumSecurityLabView() {
                   key={layer.id}
                   type="button"
                   onClick={() => setActiveLayerId(layer.id)}
-                  className={`w-full text-left rounded-xl border p-4 transition-all ${
+                  className={`w-full text-left rounded-xl border p-4 transition-colors ${
                     selected
-                      ? "bg-gradient-to-r from-brand-soft/80 to-brand-light/40 border-brand"
-                      : "bg-white border-brand-border hover:border-brand/40"
+                      ? "bg-brand-light border-brand-deep"
+                      : "bg-white border-brand-border hover:border-brand/50"
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">

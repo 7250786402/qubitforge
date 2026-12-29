@@ -15,6 +15,7 @@ export interface FetchWithRetryOptions {
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
+  staleUntil: number;
 }
 
 const cache = new Map<string, CacheEntry<unknown>>();
@@ -24,6 +25,15 @@ export function getCached<T>(key: string): T | null {
   const entry = cache.get(key);
   if (!entry) return null;
   if (Date.now() > entry.expiresAt) {
+    return null;
+  }
+  return entry.value as T;
+}
+
+export function getStaleCached<T>(key: string): T | null {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.staleUntil) {
     cache.delete(key);
     return null;
   }
@@ -36,7 +46,12 @@ export function setCached<T>(key: string, value: T, ttlMs: number): void {
     const oldestKey = cache.keys().next().value;
     if (oldestKey) cache.delete(oldestKey);
   }
-  cache.set(key, { value, expiresAt: Date.now() + ttlMs });
+  const now = Date.now();
+  cache.set(key, {
+    value,
+    expiresAt: now + ttlMs,
+    staleUntil: now + Math.max(ttlMs * 8, 120_000),
+  });
 }
 
 export function clearQmsCache(): void {
@@ -45,7 +60,8 @@ export function clearQmsCache(): void {
 }
 
 /**
- * Deduplicates concurrent requests for the same key and caches responses for ttlMs.
+ * Deduplicates concurrent requests, caches responses for ttlMs, and serves
+ * stale-while-revalidate data on transient upstream 429/5xx failures.
  */
 export async function cachedFetch<T>(
   key: string,
@@ -65,6 +81,13 @@ export async function cachedFetch<T>(
     .then((result) => {
       setCached(key, result, ttlMs);
       return result;
+    })
+    .catch((err) => {
+      const stale = getStaleCached<T>(key);
+      if (stale !== null) {
+        return stale;
+      }
+      throw err;
     })
     .finally(() => {
       inflight.delete(key);

@@ -10,6 +10,8 @@ import type {
   QmsAddressDetail,
   QmsBlockRecord,
   QmsDailyTxPoint,
+  QmsRewardSampleItem,
+  QmsSmartContractSummary,
   QmsStats,
   QmsTxSummary,
   QmsWithdrawalItem,
@@ -418,22 +420,119 @@ export async function getQmsAddressDetail(address: string): Promise<QmsAddressDe
   });
 }
 
-export async function getQmsRecentWithdrawals(): Promise<QmsWithdrawalItem[]> {
+export async function getQmsRecentWithdrawals(bypassCache = false): Promise<QmsWithdrawalItem[]> {
   const base = getExplorerApiBase();
-  return cachedFetch(`explorer:withdrawals:${base}`, 15000, async () => {
-    const { data } = await fetchJsonWithRetry<{ items: RawWithdrawal[] }>(`${base}/withdrawals`, {
-      timeoutMs: 8000,
-      maxRetries: 1,
-    });
-    if (!Array.isArray(data.items)) return [];
-    return data.items.slice(0, 30).map((w) => ({
-      index: w.index,
-      blockNumber: w.block_number ?? null,
-      validatorIndex: w.validator_index ?? 0,
-      receiver: w.receiver?.hash ?? "",
-      amountWei: w.amount,
-      amountQms: weiToQms(w.amount, 6),
-      timestamp: w.timestamp ?? null,
-    }));
-  });
+  return cachedFetch(
+    `explorer:withdrawals:${base}`,
+    15000,
+    async () => {
+      const { data } = await fetchJsonWithRetry<{ items: RawWithdrawal[] }>(`${base}/withdrawals`, {
+        timeoutMs: 8000,
+        maxRetries: 1,
+      });
+      if (!Array.isArray(data.items)) return [];
+      return data.items.slice(0, 30).map((w) => ({
+        index: w.index,
+        blockNumber: w.block_number ?? null,
+        validatorIndex: w.validator_index ?? 0,
+        receiver: w.receiver?.hash ?? "",
+        amountWei: w.amount,
+        amountQms: weiToQms(w.amount, 6),
+        timestamp: w.timestamp ?? null,
+      }));
+    },
+    bypassCache
+  );
+}
+
+interface RawSmartContractItem {
+  address?: {
+    hash?: string;
+    name?: string | null;
+    proxy_type?: string | null;
+  } | null;
+  name?: string | null;
+  compiler_version?: string | null;
+  language?: string | null;
+  optimization_enabled?: boolean;
+  license_type?: string | null;
+  transactions_count?: number | string | null;
+  coin_balance?: string | null;
+  verified_at?: string | null;
+}
+
+export async function getQmsSmartContracts(bypassCache = false): Promise<QmsSmartContractSummary[]> {
+  const base = getExplorerApiBase();
+  return cachedFetch(
+    `explorer:smart-contracts:${base}`,
+    45000,
+    async () => {
+      const { data } = await fetchJsonWithRetry<{ items?: RawSmartContractItem[] }>(
+        `${base}/smart-contracts`,
+        { timeoutMs: 9000, maxRetries: 1 }
+      );
+      if (!Array.isArray(data.items)) return [];
+      return data.items
+        .filter((c) => Boolean(c.address?.hash))
+        .map((c) => ({
+          address: c.address?.hash ?? "",
+          name: c.name || c.address?.name || null,
+          compilerVersion: c.compiler_version ?? null,
+          language: c.language ?? null,
+          optimizationEnabled: Boolean(c.optimization_enabled),
+          licenseType: c.license_type && c.license_type !== "none" ? c.license_type : null,
+          txCount: Number(c.transactions_count ?? 0) || 0,
+          coinBalanceQms: weiToQms(c.coin_balance, 4),
+          verifiedAt: c.verified_at ?? null,
+          isProxy: Boolean(c.address?.proxy_type),
+        }));
+    },
+    bypassCache
+  );
+}
+
+/**
+ * Fetches individual block details for up to 6 recent finalized blocks to retrieve
+ * exact per-block reward_breakdown (omitted by QMSscan's bulk /blocks endpoint).
+ */
+export async function getQmsRewardSamples(
+  count = 6,
+  bypassCache = false
+): Promise<QmsRewardSampleItem[]> {
+  const base = getExplorerApiBase();
+  const limit = Math.max(2, Math.min(8, count));
+  return cachedFetch(
+    `explorer:reward-samples:${base}:${limit}`,
+    30000,
+    async () => {
+      const { blocks } = await getQmsRecentBlocks({ pages: 1, bypassCache });
+      const finalizedHeights = blocks
+        .filter((b) => b.finality === "finalized")
+        .slice(0, limit)
+        .map((b) => b.height);
+
+      const results = await Promise.allSettled(
+        finalizedHeights.map((h) => getQmsBlockDetail(h, bypassCache))
+      );
+
+      const samples: QmsRewardSampleItem[] = [];
+      for (const r of results) {
+        if (r.status !== "fulfilled") continue;
+        const b = r.value.block;
+        if (!b.rewardBreakdown) continue;
+        samples.push({
+          height: b.height,
+          timestamp: b.timestamp,
+          miner: b.miner,
+          minerQms: b.rewardBreakdown.minerQms,
+          proofQms: b.rewardBreakdown.finalizationProofQms,
+          finalizationQms: b.rewardBreakdown.finalizationQms,
+          burntQms: b.rewardBreakdown.burntQms,
+        });
+      }
+
+      return samples.sort((a, b) => a.height - b.height);
+    },
+    bypassCache
+  );
 }

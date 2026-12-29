@@ -7,12 +7,14 @@ export interface QubitForgePreferences {
   refreshIntervalSec: 0 | 15 | 30 | 60;
   enableWebSocket: boolean;
   customRpcUrl: string;
+  sidebarCollapsed: boolean;
 }
 
 const DEFAULT_PREFS: QubitForgePreferences = {
   refreshIntervalSec: 30,
   enableWebSocket: true,
   customRpcUrl: "",
+  sidebarCollapsed: false,
 };
 
 const STORAGE_KEY = "qubitforge:preferences:v1";
@@ -86,6 +88,10 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
               ? parsed.enableWebSocket
               : prev.enableWebSocket,
           customRpcUrl: typeof parsed.customRpcUrl === "string" ? parsed.customRpcUrl : "",
+          sidebarCollapsed:
+            typeof parsed.sidebarCollapsed === "boolean"
+              ? parsed.sidebarCollapsed
+              : prev.sidebarCollapsed,
         }));
       }
     } catch {

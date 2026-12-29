@@ -26,6 +26,7 @@ import {
 import {
   Button,
   Card,
+  DARK_TOOLTIP_PROPS,
   EmptyState,
   ErrorState,
   OriginBadge,
@@ -151,7 +152,7 @@ export function SolverIntelligenceView() {
     <div className="space-y-6">
       <SectionHeader
         title="Solver Intelligence"
-        description="Observed QMS Testnet block-producing miner addresses and locally computed sample statistics — with zero invented rankings or fake scores."
+        description="Observed QMS Testnet block-producing miner addresses and sample statistics computed from recent blocks."
         badge={<OriginBadge origin="computed" label="Live Sample Analytics" />}
         actions={
           <div className="flex items-center gap-2">
@@ -293,12 +294,7 @@ export function SolverIntelligenceView() {
                     tickLine={false}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#FFFFFF",
-                      borderColor: "#F1DCE8",
-                      borderRadius: "10px",
-                      fontSize: "12px",
-                    }}
+                    {...DARK_TOOLTIP_PROPS}
                     labelFormatter={(v) => shortenAddress(String(v), 6)}
                     formatter={(value: number) => [`${value}%`, "Block share"]}
                   />
@@ -339,12 +335,7 @@ export function SolverIntelligenceView() {
                     tickLine={false}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#FFFFFF",
-                      borderColor: "#F1DCE8",
-                      borderRadius: "10px",
-                      fontSize: "12px",
-                    }}
+                    {...DARK_TOOLTIP_PROPS}
                     labelFormatter={(v, payload) =>
                       payload?.[0]?.payload?.height
                         ? `Block #${formatInteger(Number(payload[0].payload.height))}`

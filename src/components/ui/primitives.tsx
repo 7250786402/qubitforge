@@ -5,6 +5,19 @@ import { AlertCircle, Check, Copy, RefreshCw, Inbox } from "lucide-react";
 import { clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 
+export const DARK_TOOLTIP_PROPS = {
+  contentStyle: {
+    backgroundColor: "#18181B",
+    borderColor: "#27272A",
+    borderRadius: "8px",
+    fontSize: "12px",
+    color: "#FFFFFF",
+    boxShadow: "0 8px 24px rgba(24,24,27,0.18)",
+  },
+  itemStyle: { color: "#FCE7F3" },
+  labelStyle: { color: "#A1A1AA", marginBottom: "2px" },
+};
+
 export function cn(...inputs: Array<string | undefined | null | false>) {
   return twMerge(clsx(inputs));
 }
